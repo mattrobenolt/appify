@@ -36,10 +36,6 @@
               goreleaser
               pinact
             ];
-
-            shellHook = ''
-              export PATH="/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin:$PATH"
-            '';
           };
         };
     };

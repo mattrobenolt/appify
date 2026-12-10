@@ -24,4 +24,4 @@ jobs:
       - name: Check formatting
         run: |
           zig fmt --check src build.zig
-          swift-format lint --recursive macos
+          xcrun swift-format lint --recursive macos
