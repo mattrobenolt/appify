@@ -15,11 +15,13 @@ jobs:
         with:
           version: 0.17.1
 
-      - name: Build
-        run: zig build
-
       - name: Test
         run: zig build test --summary all
+
+      # goreleaser always builds with an explicit target and -p. Keep CI on the
+      # same path so a prefix-sensitive break cannot reach a tag.
+      - name: Build for release
+        run: zig build -Dtarget=aarch64-macos -p zig-out/aarch64-macos -Doptimize=fast
 
       - name: Check formatting
         run: |
