@@ -5,7 +5,7 @@ build:
     zig build
 
 build-release:
-    zig build -Doptimize=ReleaseFast
+    zig build -Doptimize=fast
 
 fmt:
     zig fmt src build.zig

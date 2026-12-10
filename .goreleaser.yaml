@@ -11,7 +11,7 @@ builds:
     targets:
       - aarch64-macos
     flags:
-      - -Doptimize=ReleaseFast
+      - -Doptimize=fast
 
 archives:
   - id: default

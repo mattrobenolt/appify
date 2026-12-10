@@ -27,7 +27,7 @@ brew install --cask mattrobenolt/stuff/appify
 ### Build from source
 
 ```bash
-zig build -Doptimize=ReleaseFast -p /usr/local
+zig build -Doptimize=fast -p /usr/local
 ```
 
 ## Usage
