@@ -26,13 +26,14 @@
       {
         devShells.default = pkgs.mkShellNoCC {
           packages = with pkgs; [
-            zig_0_15
-            zls_0_15
-            zlint
+            zig_0_17
+            zls_0_17
+            ziglint
             zigdoc
             gnutar
             just
             goreleaser
+            pinact
           ];
 
           shellHook = ''
