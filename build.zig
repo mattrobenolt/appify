@@ -24,8 +24,8 @@ pub fn build(b: *std.Build) void {
     addRunStep(b, exe);
     addTestStep(b, exe);
 
-    const ghostty_install = addGhosttySteps(b, ghostty_xcframework_target, optimize);
-    addMacosSteps(b, optimize, ghostty_install, exe);
+    const ghostty_step = addGhosttySteps(b, ghostty_xcframework_target, optimize);
+    addMacosSteps(b, optimize, ghostty_step, exe);
 }
 
 fn addAppifyExecutable(
@@ -74,7 +74,7 @@ fn addGhosttySteps(
     b: *std.Build,
     ghostty_xcframework_target: GhosttyXcFrameworkTarget,
     optimize: std.lang.Optimize,
-) *std.Build.Step.InstallDir {
+) *std.Build.Step {
     const ghostty_dep = b.dependency("ghostty", .{
         .@"version-string" = "0.0.0",
     });
@@ -98,25 +98,29 @@ fn addGhosttySteps(
     ghostty_cmd.addFileInput(ghostty_dep.path("src/config/CApi.zig"));
     ghostty_cmd.addFileInput(ghostty_dep.path("include/ghostty.h"));
 
-    // Xcode reads GhosttyKit from zig-out, so the default install prefix is the
-    // only supported one for the macos step.
-    const ghostty_install = b.addInstallDirectory(.{
-        .source_dir = ghostty_dep.path("macos/GhosttyKit.xcframework"),
-        .install_dir = .prefix,
-        .install_subdir = "GhosttyKit.xcframework",
+    // The Xcode project reads GhosttyKit from zig-out, which is not where an
+    // install step puts it when the build passes -p (goreleaser does). Copy it
+    // to the fixed path Xcode already references.
+    const ghostty_mirror = b.addSystemCommand(&.{
+        "sh",
+        "-c",
+        "rm -rf zig-out/GhosttyKit.xcframework && mkdir -p zig-out && ditto \"$1\" zig-out/GhosttyKit.xcframework",
+        "sh",
     });
-    ghostty_install.step.dependOn(&ghostty_cmd.step);
+    ghostty_mirror.setCwd(b.path("."));
+    ghostty_mirror.addDirectoryArg(ghostty_dep.path("macos/GhosttyKit.xcframework"));
+    ghostty_mirror.step.dependOn(&ghostty_cmd.step);
 
     const ghostty_step = b.step("ghostty-lib", "Build GhosttyKit.xcframework.");
-    ghostty_step.dependOn(&ghostty_install.step);
+    ghostty_step.dependOn(&ghostty_mirror.step);
 
-    return ghostty_install;
+    return &ghostty_mirror.step;
 }
 
 fn addMacosSteps(
     b: *std.Build,
     optimize: std.lang.Optimize,
-    ghostty_install: *std.Build.Step.InstallDir,
+    ghostty_step: *std.Build.Step,
     exe: *std.Build.Step.Compile,
 ) void {
     const macos_step = b.step(
@@ -139,8 +143,10 @@ fn addMacosSteps(
         "appify-build",
     );
     xcodebuild_cmd.setCwd(b.path("macos/appify"));
-    xcodebuild_cmd.step.dependOn(&ghostty_install.step);
+    xcodebuild_cmd.step.dependOn(ghostty_step);
     xcodebuild_cmd.expectExitCode(0);
+    // The framework content decides whether the app must be rebuilt.
+    xcodebuild_cmd.addFileInput(b.path("zig-out/GhosttyKit.xcframework/Info.plist"));
     addRunFileInputsForDir(
         b,
         xcodebuild_cmd,
