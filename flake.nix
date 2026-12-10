@@ -5,6 +5,7 @@
     baskingspot = {
       url = "github:baskingspot/nix";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-parts.follows = "flake-parts";
     };
   };
 
