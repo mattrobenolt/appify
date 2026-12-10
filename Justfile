@@ -15,8 +15,9 @@ fmt-check:
     zig fmt --check src build.zig
     swift-format lint --recursive macos
 
+# Z026 (empty catch) is intentional: flush errors are unrecoverable at exit.
 lint: fmt-check
-    zlint
+    ziglint --ignore Z026 src build.zig
 
 test:
     zig build test --summary all

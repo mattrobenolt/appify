@@ -6,10 +6,8 @@ const fs = std.fs;
 const mem = std.mem;
 const Io = std.Io;
 const Allocator = mem.Allocator;
-const heap = std.heap;
 const testing = std.testing;
 const ascii = std.ascii;
-const builtin = @import("builtin");
 const build_options = @import("build_options");
 const version = build_options.version;
 
@@ -54,36 +52,26 @@ const help_text =
 ;
 
 var stdout_buffer: [1024]u8 = undefined;
-var stdout_writer = fs.File.stdout().writer(&stdout_buffer);
-const stdout = &stdout_writer.interface;
+var stdout_writer: Io.File.Writer = undefined;
+var stdout: *Io.Writer = undefined;
 
-var debug_allocator: heap.DebugAllocator(.{}) = .init;
-
-pub fn main() u8 {
-    const gpa, const is_debug = gpa: {
-        break :gpa switch (builtin.mode) {
-            .Debug, .ReleaseSafe => .{ debug_allocator.allocator(), true },
-            .ReleaseFast, .ReleaseSmall => .{ heap.smp_allocator, false },
-        };
-    };
-    defer if (is_debug) {
-        _ = debug_allocator.deinit();
-    };
+pub fn main(init: std.process.Init) u8 {
+    stdout_writer = Io.File.stdout().writer(init.io, &stdout_buffer);
+    stdout = &stdout_writer.interface;
     defer stdout.flush() catch {};
 
-    var arena: heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = init.arena.allocator();
 
-    const code = run(allocator) catch |err| {
-        printError("unexpected error: {s}", .{@errorName(err)});
+    const code = run(init, allocator) catch |err| {
+        printError("unexpected error: {s}", init.io, .{@errorName(err)});
         return 1;
     };
     return code;
 }
 
-fn run(gpa: Allocator) !u8 {
-    const parsed = try Args.parse(gpa);
+fn run(init: std.process.Init, gpa: Allocator) !u8 {
+    const io = init.io;
+    const parsed = try Args.parse(init.minimal.args, gpa);
     const args = switch (parsed) {
         .help => {
             try stdout.writeAll(help_text);
@@ -94,7 +82,7 @@ fn run(gpa: Allocator) !u8 {
             return 0;
         },
         .err => |err| {
-            reportParseError(err);
+            reportParseError(io, err);
             return 1;
         },
         .run => |run_args| run_args,
@@ -109,30 +97,30 @@ fn run(gpa: Allocator) !u8 {
     const output_dir = args.output_dir orelse ".";
     const bundle_id = args.bundle_id orelse try deriveBundleId(gpa, name);
 
-    const root = fs.cwd();
+    const root = Io.Dir.cwd();
 
     // Validate output directory exists
-    root.access(output_dir, .{}) catch {
-        printError("output directory does not exist: {s}", .{output_dir});
+    root.access(io, output_dir, .{}) catch {
+        printError("output directory does not exist: {s}", io, .{output_dir});
         return 1;
     };
 
     // Validate icon file exists if provided
     if (args.icon_path) |icon_path| {
-        root.access(icon_path, .{}) catch {
-            printError("icon file not found: {s}", .{icon_path});
+        root.access(io, icon_path, .{}) catch {
+            printError("icon file not found: {s}", io, .{icon_path});
             return 1;
         };
     }
     if (args.ghostty_config) |ghostty_config| {
-        root.access(ghostty_config, .{}) catch {
-            printError("ghostty config file not found: {s}", .{ghostty_config});
+        root.access(io, ghostty_config, .{}) catch {
+            printError("ghostty config file not found: {s}", io, .{ghostty_config});
             return 1;
         };
     }
     if (args.cwd) |cwd| {
-        root.access(cwd, .{}) catch {
-            printError("working directory does not exist: {s}", .{cwd});
+        root.access(io, cwd, .{}) catch {
+            printError("working directory does not exist: {s}", io, .{cwd});
             return 1;
         };
     }
@@ -151,11 +139,11 @@ fn run(gpa: Allocator) !u8 {
     };
 
     // Generate the app bundle
-    config.generate(gpa, root) catch |err| {
+    config.generate(io, root) catch |err| {
         switch (err) {
-            error.FileNotFound => printError("file not found during bundle generation", .{}),
-            error.AccessDenied => printError("permission denied", .{}),
-            else => printError("failed to generate app bundle: {s}", .{@errorName(err)}),
+            error.FileNotFound => printError("file not found during bundle generation", io, .{}),
+            error.AccessDenied => printError("permission denied", io, .{}),
+            else => printError("failed to generate app bundle: {s}", io, .{@errorName(err)}),
         }
         return 1;
     };
@@ -188,22 +176,22 @@ fn deriveBundleId(gpa: Allocator, name: []const u8) ![]const u8 {
         }
     }
 
-    return std.fmt.allocPrint(gpa, "com.withmatt.appify.{s}", .{writer.buffered()});
+    return gpa.print("com.withmatt.appify.{s}", .{writer.buffered()});
 }
 
-fn reportParseError(err: Args.ParseError) void {
+fn reportParseError(io: Io, err: Args.ParseError) void {
     switch (err) {
-        .missing_value => |opt| printError("missing value for {s}", .{opt}),
-        .invalid_value => |info| printError("invalid value for {s}: {s}", .{ info.option, info.value }),
-        .unknown_option => |opt| printError("unknown option: {s}", .{opt}),
-        .missing_command => printError("missing required argument: <command>", .{}),
+        .missing_value => |opt| printError("missing value for {s}", io, .{opt}),
+        .invalid_value => |info| printError("invalid value for {s}: {s}", io, .{ info.option, info.value }),
+        .unknown_option => |opt| printError("unknown option: {s}", io, .{opt}),
+        .missing_command => printError("missing required argument: <command>", io, .{}),
     }
 }
 
 /// Print error message to stderr.
-fn printError(comptime fmt: []const u8, args: anytype) void {
+fn printError(comptime fmt: []const u8, io: Io, args: anytype) void {
     var stderr_buffer: [1024]u8 = undefined;
-    var stderr_writer = fs.File.stderr().writer(&stderr_buffer);
+    var stderr_writer = Io.File.stderr().writer(io, &stderr_buffer);
     const stderr = &stderr_writer.interface;
 
     stderr.print("error: " ++ fmt ++ "\n", args) catch {};
@@ -211,7 +199,7 @@ fn printError(comptime fmt: []const u8, args: anytype) void {
 }
 
 test {
-    testing.refAllDeclsRecursive(@This());
+    testing.refAllDecls(@This());
 }
 
 test "deriveAppName from simple command" {

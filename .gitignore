@@ -40,3 +40,6 @@ result-*
 
 macos/appify/build
 dist/
+
+# Zig package cache
+zig-pkg/

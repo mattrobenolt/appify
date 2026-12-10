@@ -110,17 +110,14 @@ final class GhosttyRuntime {
       }
     }
 
-  private static let readClipboardCallback:
-    @convention(c) (UnsafeMutableRawPointer?, ghostty_clipboard_e, UnsafeMutableRawPointer?) -> Void =
-      { _, _, _ in
-      }
+  private static let readClipboardCallback: ghostty_runtime_read_clipboard_cb = {
+    _, _, _, _, _, _ in
+    GHOSTTY_CLIPBOARD_READ_UNSUPPORTED
+  }
 
-  private static let confirmReadClipboardCallback:
-    @convention(c) (
-      UnsafeMutableRawPointer?, UnsafePointer<CChar>?, UnsafeMutableRawPointer?,
-      ghostty_clipboard_request_e
-    ) -> Void = { _, _, _, _ in
-    }
+  private static let confirmReadClipboardCallback: ghostty_runtime_confirm_read_clipboard_cb = {
+    _, _, _, _ in
+  }
 
   private static let writeClipboardCallback:
     @convention(c) (

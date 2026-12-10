@@ -65,8 +65,9 @@ const SliceIter = struct {
     }
 };
 
-pub fn parse(gpa: Allocator) !ParseResult {
-    var args = std.process.args();
+pub fn parse(argv: std.process.Args, gpa: Allocator) !ParseResult {
+    var args = std.process.Args.Iterator.init(argv);
+    defer args.deinit();
     _ = args.skip();
     return parseIter(gpa, &args);
 }
@@ -84,6 +85,14 @@ fn parseIter(gpa: Allocator, args: anytype) !ParseResult {
     defer command_line_builder.deinit();
     const command_writer = &command_line_builder.writer;
     var has_command_parts = false;
+
+    // The raw argument text, joined with spaces. `--shell` passes this to
+    // `sh -c`, so it must not be shell-escaped first.
+    var raw_builder: Io.Writer.Allocating = .init(gpa);
+    defer raw_builder.deinit();
+    const raw_writer = &raw_builder.writer;
+    var has_raw_parts = false;
+
     var end_of_options = false;
 
     while (args.next()) |arg| {
@@ -92,6 +101,7 @@ fn parseIter(gpa: Allocator, args: anytype) !ParseResult {
                 result.command = arg;
             }
             try appendCommandArg(command_writer, &has_command_parts, arg);
+            try appendRawArg(raw_writer, &has_raw_parts, arg);
             continue;
         }
 
@@ -156,17 +166,23 @@ fn parseIter(gpa: Allocator, args: anytype) !ParseResult {
             result.command = arg;
         }
         try appendCommandArg(command_writer, &has_command_parts, arg);
+        try appendRawArg(raw_writer, &has_raw_parts, arg);
     }
 
     if (result.show_help) return .help;
     if (result.show_version) return .version;
     if (result.command == null) return .{ .err = .missing_command };
 
-    const raw_command_line: []const u8 = try command_line_builder.toOwnedSlice();
-    var command_line = raw_command_line;
+    const escaped_line = try command_line_builder.toOwnedSlice();
+    const raw_line = try raw_builder.toOwnedSlice();
+
+    var command_line: []const u8 = escaped_line;
     if (result.shell) {
-        command_line = try wrapShellCommand(gpa, raw_command_line);
-        gpa.free(raw_command_line);
+        command_line = try wrapShellCommand(gpa, raw_line);
+        gpa.free(escaped_line);
+        gpa.free(raw_line);
+    } else {
+        gpa.free(raw_line);
     }
 
     return .{
@@ -193,8 +209,16 @@ fn appendCommandArg(writer: *Io.Writer, has_parts: *bool, arg: []const u8) !void
     has_parts.* = true;
 }
 
+fn appendRawArg(writer: *Io.Writer, has_parts: *bool, arg: []const u8) !void {
+    if (has_parts.*) {
+        try writer.writeByte(' ');
+    }
+    try writer.writeAll(arg);
+    has_parts.* = true;
+}
+
 fn splitOption(arg: []const u8) SplitOption {
-    if (mem.indexOfScalar(u8, arg, '=')) |eq| {
+    if (mem.findScalar(u8, arg, '=')) |eq| {
         return .{
             .option = arg[0..eq],
             .value = arg[eq + 1 ..],
@@ -409,8 +433,7 @@ test "shell wraps command line" {
         .run => |args| {
             defer allocator.free(args.command_line);
             try testing.expectEqualStrings("cd /dir && ./run", args.command);
-            try testing.expect(std.mem.startsWith(u8, args.command_line, "sh -c "));
-            try testing.expect(std.mem.indexOf(u8, args.command_line, "cd /dir && ./run") != null);
+            try testing.expectEqualStrings("sh -c 'cd /dir && ./run'", args.command_line);
         },
         else => try testing.expect(false),
     }

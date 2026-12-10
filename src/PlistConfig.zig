@@ -107,15 +107,15 @@ test "plist generation without icon" {
     defer allocator.free(output);
 
     // Verify essential keys are present
-    try testing.expect(mem.indexOf(u8, output, "CFBundleExecutable") != null);
-    try testing.expect(mem.indexOf(u8, output, "TestApp") != null);
-    try testing.expect(mem.indexOf(u8, output, "CFBundleIdentifier") != null);
-    try testing.expect(mem.indexOf(u8, output, "com.test.testapp") != null);
-    try testing.expect(mem.indexOf(u8, output, "LSUIElement") != null);
-    try testing.expect(mem.indexOf(u8, output, "<false/>") != null);
+    try testing.expect(mem.find(u8, output, "CFBundleExecutable") != null);
+    try testing.expect(mem.find(u8, output, "TestApp") != null);
+    try testing.expect(mem.find(u8, output, "CFBundleIdentifier") != null);
+    try testing.expect(mem.find(u8, output, "com.test.testapp") != null);
+    try testing.expect(mem.find(u8, output, "LSUIElement") != null);
+    try testing.expect(mem.find(u8, output, "<false/>") != null);
 
     // Verify icon key is NOT present
-    try testing.expect(mem.indexOf(u8, output, "CFBundleIconFile") == null);
+    try testing.expect(mem.find(u8, output, "CFBundleIconFile") == null);
 }
 
 test "plist generation with icon" {
@@ -137,8 +137,8 @@ test "plist generation with icon" {
     defer allocator.free(output);
 
     // Verify icon key IS present
-    try testing.expect(mem.indexOf(u8, output, "CFBundleIconFile") != null);
-    try testing.expect(mem.indexOf(u8, output, "AppIcon") != null);
+    try testing.expect(mem.find(u8, output, "CFBundleIconFile") != null);
+    try testing.expect(mem.find(u8, output, "AppIcon") != null);
 }
 
 test "plist generation with special characters in name" {
@@ -160,5 +160,5 @@ test "plist generation with special characters in name" {
     defer allocator.free(output);
 
     // Verify spaces are preserved in names
-    try testing.expect(mem.indexOf(u8, output, "My App") != null);
+    try testing.expect(mem.find(u8, output, "My App") != null);
 }

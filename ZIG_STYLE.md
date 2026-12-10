@@ -42,10 +42,13 @@ try map.put("key", 42);
 **stdout/stderr Writer:**
 ```zig
 var buf: [4096]u8 = undefined;
-const writer = std.fs.File.stdout().writer(&buf);
+var file_writer = Io.File.stdout().writer(io, &buf);
+const writer = &file_writer.interface;
 defer writer.flush() catch {};
 try writer.print("hello {s}\n", .{"world"});
 ```
+`io` comes from `pub fn main(init: std.process.Init)`, which also supplies args,
+a general purpose allocator, and a process-lifetime arena.
 
 **build.zig executable/test:**
 ```zig

@@ -94,7 +94,7 @@ Apps that need a working directory context (like `lazygit` or `nvim`) are less i
 - macOS 11.0+
 
 **Building from source requires:**
-- Zig 0.15.2
+- Zig 0.17.1
 - Xcode
 
 ## License
