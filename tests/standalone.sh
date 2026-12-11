@@ -76,6 +76,21 @@ mv libanswer2.dylib libanswer2.hidden
 expect_run "$app/bin/client2" "answer=42"
 pass "@rpath and transitive dependencies"
 
+# @rpath with a directory in the install name: the library is flattened
+# beside the executable and the reference is rewritten.
+mkdir -p libs/sub
+$cc -dynamiclib -o libs/sub/libsub.dylib answer.c -install_name @rpath/sub/libsub.dylib
+$cc -o clientsub main.c -Llibs/sub -lsub -Wl,-rpath,@loader_path/libs
+mkdir sub
+"$appify" --standalone ./clientsub --name Sub --output sub >/dev/null
+app=sub/Sub.app/Contents/Resources
+[ -f "$app/bin/sub/libsub.dylib" ] || fail "@rpath subdirectory was flattened away"
+otool -L "$app/bin/clientsub" | grep -q '@rpath/sub/libsub.dylib' ||
+  fail "@rpath subdirectory reference changed"
+mv libs/sub/libsub.dylib libs/sub/libsub.hidden
+expect_run "$app/bin/clientsub" "answer=42"
+pass "@rpath subdirectory"
+
 # A missing dependency must fail and leave no app behind.
 mv libanswer.dylib libanswer.hidden
 if "$appify" --standalone ./client --name Missing --output . >/dev/null 2>&1; then

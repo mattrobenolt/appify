@@ -54,6 +54,8 @@ const Planned = struct {
     /// An existing rpath to replace, so `@rpath` references resolve beside the
     /// executable. `old` empty means add the rpath.
     rpath: ?Change = null,
+    /// A universal binary was reduced to arm64 and needs a fresh signature.
+    thinned: bool = false,
 };
 
 const Node = struct {
@@ -126,7 +128,7 @@ fn install(io: Io, gpa: Allocator, diag: *Diag, app_path: []const u8, source: []
     // Name used in the bundle to the real path that claimed it.
     var by_name: std.StringHashMapUnmanaged([]const u8) = .empty;
 
-    try planned.append(gpa, .{ .path = main_bundle });
+    try planned.append(gpa, .{ .path = main_bundle, .thinned = main_thinned });
     try queue.append(gpa, .{ .host_path = source, .name = main_name, .planned = 0 });
 
     while (queue.items.len > 0) {
@@ -161,8 +163,9 @@ fn install(io: Io, gpa: Allocator, diag: *Diag, app_path: []const u8, source: []
                 continue;
             }
 
+            const is_rpath = mem.startsWith(u8, dep, "@rpath/");
             if (by_real.get(resolved)) |existing| {
-                if (mem.startsWith(u8, dep, "@rpath/")) {
+                if (is_rpath and mem.eql(u8, dep["@rpath/".len..], existing)) {
                     uses_rpath = true;
                 } else {
                     try addChange(gpa, &changes, dep, existing);
@@ -170,7 +173,14 @@ fn install(io: Io, gpa: Allocator, diag: *Diag, app_path: []const u8, source: []
                 continue;
             }
 
-            const name = fs.path.basename(dep);
+            // A library referenced through @rpath keeps its relative path, so
+            // the load command does not change at all. Everything else moves
+            // beside the executable under its file name.
+            const relative = if (is_rpath)
+                safeRelative(dep["@rpath/".len..]) orelse fs.path.basename(dep)
+            else
+                fs.path.basename(dep);
+            const name = relative;
             if (name.len == 0) {
                 return diag.fail("standalone: cannot name the library {s} needed by {s}", .{ dep, node.host_path });
             }
@@ -181,18 +191,21 @@ fn install(io: Io, gpa: Allocator, diag: *Diag, app_path: []const u8, source: []
                 );
             }
 
-            const lib_bundle = try fs.path.join(gpa, &.{ resources_path, "bin", name });
-            _ = try copyThin(io, gpa, diag, resolved, lib_bundle);
+            if (fs.path.dirname(relative)) |dir| {
+                try resources.createDirPath(io, try fs.path.join(gpa, &.{ "bin", dir }));
+            }
+            const lib_bundle = try fs.path.join(gpa, &.{ resources_path, "bin", relative });
+            const thinned = try copyThin(io, gpa, diag, resolved, lib_bundle);
 
-            try by_real.put(gpa, resolved, name);
-            try by_name.put(gpa, name, resolved);
-            if (mem.startsWith(u8, dep, "@rpath/")) {
+            try by_real.put(gpa, resolved, relative);
+            try by_name.put(gpa, relative, resolved);
+            if (is_rpath and mem.eql(u8, dep["@rpath/".len..], relative)) {
                 uses_rpath = true;
             } else {
-                try addChange(gpa, &changes, dep, name);
+                try addChange(gpa, &changes, dep, relative);
             }
 
-            try planned.append(gpa, .{ .path = lib_bundle });
+            try planned.append(gpa, .{ .path = lib_bundle, .thinned = thinned });
             try queue.append(gpa, .{ .host_path = resolved, .name = name, .planned = planned.items.len - 1 });
         }
 
@@ -202,11 +215,10 @@ fn install(io: Io, gpa: Allocator, diag: *Diag, app_path: []const u8, source: []
         }
     }
 
-    for (planned.items, 0..) |item, index| {
-        const is_main = index == 0;
+    for (planned.items) |item| {
         const changed = item.changes.len > 0 or item.rpath != null;
         if (changed) try rewrite(io, gpa, diag, item);
-        if (changed or (is_main and main_thinned)) try sign(io, gpa, diag, item.path);
+        if (changed or item.thinned) try sign(io, gpa, diag, item.path);
     }
 }
 
@@ -449,6 +461,17 @@ fn addChange(gpa: Allocator, changes: *std.ArrayList(Change), old: []const u8, n
 
 fn newRef(gpa: Allocator, name: []const u8) ![]const u8 {
     return gpa.print("@loader_path/{s}", .{name});
+}
+
+/// A path relative to the executable directory, or null when it could escape
+/// that directory. `..` would land outside the bundle.
+fn safeRelative(rest: []const u8) ?[]const u8 {
+    if (rest.len == 0 or fs.path.isAbsolute(rest)) return null;
+    var parts = mem.splitScalar(u8, rest, '/');
+    while (parts.next()) |part| {
+        if (mem.eql(u8, part, "..")) return null;
+    }
+    return rest;
 }
 
 /// Pick the rpath to replace so `@rpath` keep resolving after relocation.
