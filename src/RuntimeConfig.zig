@@ -18,10 +18,10 @@ cwd: ?[]const u8 = null,
 width: ?u32 = null,
 height: ?u32 = null,
 
-pub fn init(config: *const Config, exe: ?[]const u8) RuntimeConfig {
+pub fn init(config: *const Config) RuntimeConfig {
     return .{
-        .command = if (exe == null) config.command else null,
-        .exe = exe,
+        .command = if (config.exe == null) config.command else null,
+        .exe = config.exe,
         .args = config.args,
         .title = config.name,
         .cwd = config.cwd,

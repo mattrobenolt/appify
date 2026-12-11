@@ -22,6 +22,9 @@ lint: fmt-check
 test:
     zig build test --summary all
 
+test-standalone: build
+    ./tests/standalone.sh ./zig-out/bin/appify
+
 run *args:
     zig build run -- {{ args }}
 

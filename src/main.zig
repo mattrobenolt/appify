@@ -34,7 +34,7 @@ const help_text =
     \\  --height <points>           Initial window height in points
     \\  --ghostty-config <path>     Ghostty config override file (optional)
     \\  --shell                     Run command through 'sh -c' for shell features
-    \\  --standalone                Copy the command into the app (system libraries only)
+    \\  --standalone                Copy the command and its libraries into the app
     \\
     \\  -h, --help                  Show this help message
     \\  -v, --version               Show version
@@ -95,62 +95,18 @@ fn run(init: std.process.Init, gpa: Allocator) !u8 {
     const command = args.command;
     const command_line = args.command_line;
 
-    // A standalone app ships the program itself. Refuse anything the bundle
-    // cannot carry, rather than producing an app that fails on the target.
+    // A standalone app ships the program itself. The bundle is generated first,
+    // then the program and its libraries are copied in; a failure removes the
+    // half-built app rather than leaving something that looks installable.
     var standalone_source: ?[]const u8 = null;
     if (args.standalone) {
-        const resolved = standalone.resolve(io, gpa, init.environ_map.get("PATH"), command) catch |err| {
+        standalone_source = standalone.resolve(io, gpa, init.environ_map.get("PATH"), command) catch |err| {
             switch (err) {
                 error.FileNotFound => printError("standalone: command not found: {s}", io, .{command}),
                 else => printError("standalone: cannot resolve {s}: {s}", io, .{ command, @errorName(err) }),
             }
             return 1;
         };
-
-        const check = standalone.check(io, gpa, resolved) catch |err| {
-            switch (err) {
-                error.OtoolUnavailable => printError(
-                    "standalone: otool is required to inspect {s}; install the Xcode command line tools",
-                    io,
-                    .{resolved},
-                ),
-                error.OtoolFailed => printError("standalone: otool failed on {s}", io, .{resolved}),
-                else => printError("standalone: cannot inspect {s}: {s}", io, .{ resolved, @errorName(err) }),
-            }
-            return 1;
-        };
-
-        switch (check) {
-            .ok => {},
-            .wrapper_script => {
-                printError(
-                    "standalone: {s} is a wrapper script; bundle the binary it execs, or use a static build",
-                    io,
-                    .{resolved},
-                );
-                return 1;
-            },
-            .not_macho => {
-                printError("standalone: {s} is not a Mach-O executable", io, .{resolved});
-                return 1;
-            },
-            .external_libs => |libs| {
-                printError(
-                    "standalone: {s} links libraries the app cannot carry:",
-                    io,
-                    .{resolved},
-                );
-                for (libs) |lib| printError("  {s}", io, .{lib});
-                printError(
-                    "standalone: build a static binary, or install those libraries on the target machine",
-                    io,
-                    .{},
-                );
-                return 1;
-            },
-        }
-
-        standalone_source = resolved;
     }
 
     // Derive defaults
@@ -193,6 +149,13 @@ fn run(init: std.process.Init, gpa: Allocator) !u8 {
         }
     }
 
+    // The runtime resolves `exe` against the app's Resources directory.
+    var exe_buf: [fs.max_name_bytes + 4]u8 = undefined;
+    const exe_rel: ?[]const u8 = if (standalone_source) |source|
+        try mem.print(&exe_buf, "bin/{s}", .{fs.path.basename(source)})
+    else
+        null;
+
     // Create bundle config
     const config: bundle.Config = .{
         .command = command_line,
@@ -201,7 +164,7 @@ fn run(init: std.process.Init, gpa: Allocator) !u8 {
         .bundle_id = bundle_id,
         .icon_path = args.icon_path,
         .cwd = cwd,
-        .standalone_source = standalone_source,
+        .exe = exe_rel,
         .args = args.args_line,
         .width = args.width,
         .height = args.height,
@@ -217,6 +180,21 @@ fn run(init: std.process.Init, gpa: Allocator) !u8 {
         }
         return 1;
     };
+
+    if (standalone_source) |source| {
+        var app_name_buf: [fs.max_name_bytes]u8 = undefined;
+        const app_name = try mem.print(&app_name_buf, "{s}.app", .{name});
+        const app_path = try fs.path.join(gpa, &.{ output_dir, app_name });
+
+        switch (try standalone.embed(io, gpa, app_path, source)) {
+            .ok => {},
+            .fail => |message| {
+                printError("{s}", io, .{message});
+                root.deleteTree(io, app_path) catch {};
+                return 1;
+            },
+        }
+    }
 
     // Success - print confirmation
     try stdout.print("Created {s}.app in {s}\n", .{ name, output_dir });

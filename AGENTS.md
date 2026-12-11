@@ -117,7 +117,9 @@ This project follows conventions documented in `ZIG_STYLE.md`.
 - Mocks file system operations where possible or uses temp dirs.
 
 ### Integration Tests
-- None currently. Consider adding one later if needed.
+- `just test-standalone` builds small clang fixtures and checks that a
+  `--standalone` app runs with the original libraries moved away. CI runs the
+  same script against the release build.
 
 ## Key Implementation Details
 

@@ -23,6 +23,9 @@ jobs:
       - name: Build for release
         run: zig build -Dtarget=aarch64-macos -p zig-out/aarch64-macos -Doptimize=fast
 
+      - name: Standalone fixtures
+        run: ./tests/standalone.sh zig-out/aarch64-macos/bin/appify
+
       - name: Check formatting
         run: |
           zig fmt --check src build.zig
