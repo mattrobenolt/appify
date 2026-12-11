@@ -66,10 +66,19 @@ bundled copy, so the target machine does not need the program installed.
 appify --standalone ./zig-out/bin/mytool --name "My Tool"
 ```
 
-The program must link only system libraries (`/usr/lib`, `/System/Library`),
-which is what static Go, Rust, and Zig binaries do on macOS. appify refuses
-anything else, and it refuses wrapper scripts, rather than producing an app
-that fails on the target machine.
+The program and its non-system shared libraries are copied to
+`Contents/Resources/bin`. Their load commands are rewritten to resolve beside
+the executable, and each modified binary is signed ad-hoc, because arm64
+refuses to run a binary whose signature was invalidated. Universal binaries are
+thinned to arm64.
+
+appify refuses what it cannot carry honestly:
+
+- wrapper scripts, such as the ones Nix and Homebrew install; bundle the binary
+  the script execs
+- frameworks (`.framework`), which need their bundle structure preserved
+- language runtime trees, such as Python or Node applications
+- libraries a program loads at run time with `dlopen`
 
 What the app carries is the program, not its ecosystem. If it runs `git` or a
 helper tool, that tool still has to exist on the target machine. When you

@@ -12,7 +12,6 @@ const embedded_template_tar = @import("template_tar").data;
 const icon = @import("icon.zig");
 const PlistConfig = @import("PlistConfig.zig");
 const RuntimeConfig = @import("RuntimeConfig.zig");
-const standalone = @import("standalone.zig");
 
 pub const Config = struct {
     command: []const u8,
@@ -24,8 +23,8 @@ pub const Config = struct {
     width: ?u32 = null,
     height: ?u32 = null,
     ghostty_config: ?[]const u8 = null,
-    /// Absolute path of an executable to copy into the bundle.
-    standalone_source: ?[]const u8 = null,
+    /// Bundle-relative executable for a standalone app.
+    exe: ?[]const u8 = null,
     /// Escaped arguments that follow the bundled executable.
     args: ?[]const u8 = null,
 
@@ -76,15 +75,7 @@ pub const Config = struct {
             try copyGhosttyConfig(io, root, ghostty_config, resources_dir);
         }
 
-        // The shipped program lives beside the config, not at the path it was
-        // built from.
-        var exe_buf: [fs.max_path_bytes]u8 = undefined;
-        var exe_rel: ?[]const u8 = null;
-        if (self.standalone_source) |source| {
-            exe_rel = try standalone.install(io, resources_dir, source, &exe_buf);
-        }
-
-        const runtime_config: RuntimeConfig = .init(self, exe_rel);
+        const runtime_config: RuntimeConfig = .init(self);
         try writeConfig(io, resources_dir, "appify.json", &runtime_config);
 
         var launcher_file = try macos_dir.openFile(io, "appify", .{});
