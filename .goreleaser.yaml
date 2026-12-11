@@ -34,3 +34,7 @@ homebrew_casks:
       owner: mattrobenolt
       name: homebrew-stuff
       token: '{{ .Env.HOMEBREW_TAP_TOKEN }}'
+    hooks:
+      post:
+        install_steps: |
+          run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/appify"]
