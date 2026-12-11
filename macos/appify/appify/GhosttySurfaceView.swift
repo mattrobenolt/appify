@@ -23,7 +23,7 @@ final class GhosttySurfaceView: NSView {
     self.app = app
     let command = config.resolvedCommand
     self.commandCString = Array(command.utf8CString)
-    self.cwdCString = config.cwd.map { Array($0.utf8CString) }
+    self.cwdCString = config.resolvedCwd.map { Array($0.utf8CString) }
     self.defaultTitle = config.resolvedTitle
     self.initialWindowSize = NSSize(
       width: config.resolvedWidth,

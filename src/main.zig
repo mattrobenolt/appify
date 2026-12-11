@@ -13,6 +13,7 @@ const version = build_options.version;
 
 const Args = @import("Args.zig");
 const bundle = @import("bundle.zig");
+const standalone = @import("standalone.zig");
 
 const help_text =
     \\appify - Turn TUI apps into real macOS applications
@@ -33,6 +34,7 @@ const help_text =
     \\  --height <points>           Initial window height in points
     \\  --ghostty-config <path>     Ghostty config override file (optional)
     \\  --shell                     Run command through 'sh -c' for shell features
+    \\  --standalone                Copy the command into the app (system libraries only)
     \\
     \\  -h, --help                  Show this help message
     \\  -v, --version               Show version
@@ -48,6 +50,7 @@ const help_text =
     \\  appify nvim --name "Neovim" --bundle-id "com.matt.neovim" --output ~/Applications
     \\  appify --name "WeeChat" -- weechat --dir ~/irc
     \\  appify --shell 'cd /dir && ./run'
+    \\  appify --standalone ./zig-out/bin/mytool --name "My Tool"
     \\
 ;
 
@@ -92,10 +95,72 @@ fn run(init: std.process.Init, gpa: Allocator) !u8 {
     const command = args.command;
     const command_line = args.command_line;
 
+    // A standalone app ships the program itself. Refuse anything the bundle
+    // cannot carry, rather than producing an app that fails on the target.
+    var standalone_source: ?[]const u8 = null;
+    if (args.standalone) {
+        const resolved = standalone.resolve(io, gpa, init.environ_map.get("PATH"), command) catch |err| {
+            switch (err) {
+                error.FileNotFound => printError("standalone: command not found: {s}", io, .{command}),
+                else => printError("standalone: cannot resolve {s}: {s}", io, .{ command, @errorName(err) }),
+            }
+            return 1;
+        };
+
+        const check = standalone.check(io, gpa, resolved) catch |err| {
+            switch (err) {
+                error.OtoolUnavailable => printError(
+                    "standalone: otool is required to inspect {s}; install the Xcode command line tools",
+                    io,
+                    .{resolved},
+                ),
+                error.OtoolFailed => printError("standalone: otool failed on {s}", io, .{resolved}),
+                else => printError("standalone: cannot inspect {s}: {s}", io, .{ resolved, @errorName(err) }),
+            }
+            return 1;
+        };
+
+        switch (check) {
+            .ok => {},
+            .wrapper_script => {
+                printError(
+                    "standalone: {s} is a wrapper script; bundle the binary it execs, or use a static build",
+                    io,
+                    .{resolved},
+                );
+                return 1;
+            },
+            .not_macho => {
+                printError("standalone: {s} is not a Mach-O executable", io, .{resolved});
+                return 1;
+            },
+            .external_libs => |libs| {
+                printError(
+                    "standalone: {s} links libraries the app cannot carry:",
+                    io,
+                    .{resolved},
+                );
+                for (libs) |lib| printError("  {s}", io, .{lib});
+                printError(
+                    "standalone: build a static binary, or install those libraries on the target machine",
+                    io,
+                    .{},
+                );
+                return 1;
+            },
+        }
+
+        standalone_source = resolved;
+    }
+
     // Derive defaults
     const name = args.name orelse deriveAppName(command);
     const output_dir = args.output_dir orelse ".";
     const bundle_id = args.bundle_id orelse try deriveBundleId(gpa, name);
+
+    // A standalone app launched from Finder has no working directory, so it
+    // starts in the user's home unless the user pinned one.
+    const cwd: ?[]const u8 = if (args.cwd) |path| path else if (args.standalone) "~" else null;
 
     const root = Io.Dir.cwd();
 
@@ -118,11 +183,14 @@ fn run(init: std.process.Init, gpa: Allocator) !u8 {
             return 1;
         };
     }
-    if (args.cwd) |cwd| {
-        root.access(io, cwd, .{}) catch {
-            printError("working directory does not exist: {s}", io, .{cwd});
-            return 1;
-        };
+    if (cwd) |path| {
+        // A home-relative path only exists on the target machine.
+        if (!mem.eql(u8, path, "~") and !mem.startsWith(u8, path, "~/")) {
+            root.access(io, path, .{}) catch {
+                printError("working directory does not exist: {s}", io, .{path});
+                return 1;
+            };
+        }
     }
 
     // Create bundle config
@@ -132,7 +200,9 @@ fn run(init: std.process.Init, gpa: Allocator) !u8 {
         .output_dir = output_dir,
         .bundle_id = bundle_id,
         .icon_path = args.icon_path,
-        .cwd = args.cwd,
+        .cwd = cwd,
+        .standalone_source = standalone_source,
+        .args = args.args_line,
         .width = args.width,
         .height = args.height,
         .ghostty_config = args.ghostty_config,
@@ -185,6 +255,7 @@ fn reportParseError(io: Io, err: Args.ParseError) void {
         .invalid_value => |info| printError("invalid value for {s}: {s}", io, .{ info.option, info.value }),
         .unknown_option => |opt| printError("unknown option: {s}", io, .{opt}),
         .missing_command => printError("missing required argument: <command>", io, .{}),
+        .standalone_with_shell => printError("--standalone and --shell cannot be combined", io, .{}),
     }
 }
 

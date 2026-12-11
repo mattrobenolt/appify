@@ -7,6 +7,10 @@ const Args = @This();
 
 command: []const u8,
 command_line: []const u8,
+/// Escaped arguments after the command. Set only when `standalone` is true;
+/// the runtime prepends the path of the bundled executable.
+args_line: ?[]const u8 = null,
+standalone: bool = false,
 name: ?[]const u8 = null,
 output_dir: ?[]const u8 = null,
 icon_path: ?[]const u8 = null,
@@ -24,6 +28,7 @@ pub const ParseError = union(enum) {
     },
     unknown_option: []const u8,
     missing_command,
+    standalone_with_shell,
 };
 
 pub const ParseResult = union(enum) {
@@ -46,6 +51,7 @@ const Raw = struct {
     show_help: bool = false,
     show_version: bool = false,
     shell: bool = false,
+    standalone: bool = false,
 };
 
 const SplitOption = struct {
@@ -93,6 +99,13 @@ fn parseIter(gpa: Allocator, args: anytype) !ParseResult {
     const raw_writer = &raw_builder.writer;
     var has_raw_parts = false;
 
+    // Arguments after the command, escaped. The command itself is not part of
+    // this line: the runtime supplies the bundled executable path.
+    var args_builder: Io.Writer.Allocating = .init(gpa);
+    defer args_builder.deinit();
+    const args_writer = &args_builder.writer;
+    var has_args = false;
+
     var end_of_options = false;
 
     while (args.next()) |arg| {
@@ -100,8 +113,10 @@ fn parseIter(gpa: Allocator, args: anytype) !ParseResult {
             if (result.command == null) {
                 result.command = arg;
             }
+            const is_command = !has_command_parts;
             try appendCommandArg(command_writer, &has_command_parts, arg);
             try appendRawArg(raw_writer, &has_raw_parts, arg);
+            if (!is_command) try appendCommandArg(args_writer, &has_args, arg);
             continue;
         }
 
@@ -118,6 +133,8 @@ fn parseIter(gpa: Allocator, args: anytype) !ParseResult {
                 result.show_version = true;
             } else if (mem.eql(u8, split.option, "--shell")) {
                 result.shell = true;
+            } else if (mem.eql(u8, split.option, "--standalone")) {
+                result.standalone = true;
             } else if (mem.eql(u8, split.option, "-n") or mem.eql(u8, split.option, "--name")) {
                 const value = split.value orelse args.next() orelse
                     return .{ .err = .{ .missing_value = split.option } };
@@ -156,6 +173,8 @@ fn parseIter(gpa: Allocator, args: anytype) !ParseResult {
                 result.ghostty_config = value;
             } else if (result.command != null) {
                 try appendCommandArg(command_writer, &has_command_parts, arg);
+                try appendRawArg(raw_writer, &has_raw_parts, arg);
+                try appendCommandArg(args_writer, &has_args, arg);
             } else {
                 return .{ .err = .{ .unknown_option = split.option } };
             }
@@ -165,16 +184,20 @@ fn parseIter(gpa: Allocator, args: anytype) !ParseResult {
         if (result.command == null) {
             result.command = arg;
         }
+        const is_command = !has_command_parts;
         try appendCommandArg(command_writer, &has_command_parts, arg);
         try appendRawArg(raw_writer, &has_raw_parts, arg);
+        if (!is_command) try appendCommandArg(args_writer, &has_args, arg);
     }
 
     if (result.show_help) return .help;
     if (result.show_version) return .version;
     if (result.command == null) return .{ .err = .missing_command };
+    if (result.standalone and result.shell) return .{ .err = .standalone_with_shell };
 
     const escaped_line = try command_line_builder.toOwnedSlice();
     const raw_line = try raw_builder.toOwnedSlice();
+    const args_line = try args_builder.toOwnedSlice();
 
     var command_line: []const u8 = escaped_line;
     if (result.shell) {
@@ -185,10 +208,19 @@ fn parseIter(gpa: Allocator, args: anytype) !ParseResult {
         gpa.free(raw_line);
     }
 
+    var standalone_args: ?[]const u8 = null;
+    if (result.standalone and args_line.len > 0) {
+        standalone_args = args_line;
+    } else {
+        gpa.free(args_line);
+    }
+
     return .{
         .run = .{
             .command = result.command.?,
             .command_line = command_line,
+            .args_line = standalone_args,
+            .standalone = result.standalone,
             .name = result.name,
             .output_dir = result.output_dir,
             .icon_path = result.icon_path,
@@ -418,6 +450,55 @@ test "double dash forces command args" {
             try testing.expectEqualStrings("lazygit", args.command);
             try testing.expectEqualStrings("'lazygit' '--version'", args.command_line);
         },
+        else => try testing.expect(false),
+    }
+}
+
+test "standalone keeps the command out of its arguments" {
+    const testing = std.testing;
+    const allocator = testing.allocator;
+    const result = try Args.parseFromSlice(
+        allocator,
+        &[_][]const u8{ "appify", "--standalone", "/tmp/my tool", "--flag", "a b" },
+    );
+    switch (result) {
+        .run => |args| {
+            defer allocator.free(args.command_line);
+            defer allocator.free(args.args_line.?);
+            try testing.expect(args.standalone);
+            try testing.expectEqualStrings("/tmp/my tool", args.command);
+            try testing.expectEqualStrings("'--flag' 'a b'", args.args_line.?);
+        },
+        else => try testing.expect(false),
+    }
+}
+
+test "standalone without arguments has no args line" {
+    const testing = std.testing;
+    const allocator = testing.allocator;
+    const result = try Args.parseFromSlice(
+        allocator,
+        &[_][]const u8{ "appify", "--standalone", "lazygit" },
+    );
+    switch (result) {
+        .run => |args| {
+            defer allocator.free(args.command_line);
+            try testing.expect(args.standalone);
+            try testing.expect(args.args_line == null);
+        },
+        else => try testing.expect(false),
+    }
+}
+
+test "standalone and shell conflict" {
+    const testing = std.testing;
+    const allocator = testing.allocator;
+    const result = try Args.parseFromSlice(
+        allocator,
+        &[_][]const u8{ "appify", "--standalone", "--shell", "true" },
+    );
+    switch (result) {
+        .err => |err| try testing.expect(std.meta.activeTag(err) == .standalone_with_shell),
         else => try testing.expect(false),
     }
 }
