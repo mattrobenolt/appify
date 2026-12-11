@@ -48,12 +48,36 @@ appify [options] -- <command> [args...]
 - `--height <points>` - Initial window height in points
 - `--ghostty-config <path>` - Ghostty config file to bundle with the app
 - `--shell` - Run command through `sh -c` for shell features
+- `--standalone` - Copy the command into the app, so the target machine does not need it
 - `-h, --help` - Show help message
 - `-v, --version` - Show version
 
 Notes:
 - Options accept `--opt=value`. Use `--` to pass through args that look like options.
 - Shell mode requires quoting the command string.
+
+### Standalone apps
+
+`--standalone` copies the program into the app bundle. Use it when you built
+the TUI yourself and want to hand the app to someone else. The app runs the
+bundled copy, so the target machine does not need the program installed.
+
+```bash
+appify --standalone ./zig-out/bin/mytool --name "My Tool"
+```
+
+The program must link only system libraries (`/usr/lib`, `/System/Library`),
+which is what static Go, Rust, and Zig binaries do on macOS. appify refuses
+anything else, and it refuses wrapper scripts, rather than producing an app
+that fails on the target machine.
+
+What the app carries is the program, not its ecosystem. If it runs `git` or a
+helper tool, that tool still has to exist on the target machine. When you
+distribute the app through Homebrew, declare those dependencies in the cask.
+
+Standalone apps start in the user's home directory. Pass `--cwd` to pin a
+different working directory; a path starting with `~/` is resolved on the
+machine that runs the app.
 
 ### Examples
 

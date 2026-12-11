@@ -1,7 +1,11 @@
 import Foundation
 
 struct AppifyConfig: Codable {
-  var command: String
+  var command: String?
+  /// Bundle-relative path of an executable shipped inside the app.
+  var exe: String?
+  /// Escaped arguments that follow `exe`.
+  var args: String?
   var title: String?
   var cwd: String?
   var env: [String: String]?
@@ -22,16 +26,48 @@ struct AppifyConfig: Codable {
   }
 
   var resolvedCommand: String {
-    let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let exe {
+      let resources = Bundle.main.resourceURL ?? Bundle.main.bundleURL
+      let path = resources.appendingPathComponent(exe).path
+      let quoted = AppifyConfig.shellQuote(path)
+      let extra = (args ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      return extra.isEmpty ? quoted : quoted + " " + extra
+    }
+
+    let trimmed = (command ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else {
-      fatalError("appify: appify.json command is empty")
+      fatalError("appify: appify.json has neither command nor exe")
     }
     return trimmed
   }
 
   var resolvedTitle: String {
     let trimmed = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmed.isEmpty ? resolvedCommand : trimmed
+    if !trimmed.isEmpty {
+      return trimmed
+    }
+    if let exe {
+      return (exe as NSString).lastPathComponent
+    }
+    return resolvedCommand
+  }
+
+  /// The working directory for a standalone app is written as `~` so the app
+  /// resolves it on the machine it runs on, not where it was built.
+  var resolvedCwd: String? {
+    guard let cwd else { return nil }
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    if cwd == "~" {
+      return home
+    }
+    if cwd.hasPrefix("~/") {
+      return home + String(cwd.dropFirst())
+    }
+    return cwd
+  }
+
+  static func shellQuote(_ value: String) -> String {
+    "'" + value.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
   }
 
   var envPairs: [(String, String)] {
