@@ -132,7 +132,13 @@ fn install(io: Io, gpa: Allocator, diag: *Diag, app_path: []const u8, source: []
     while (queue.items.len > 0) {
         const node = queue.orderedRemove(0);
         const bundle_path = planned.items[node.planned].path;
-        const info = try readMachO(io, gpa, bundle_path);
+        const info = readMachO(io, gpa, bundle_path) catch |err| switch (err) {
+            error.InvalidMachO => return diag.fail(
+                "standalone: {s} is not a 64-bit Mach-O, or its load commands are corrupt",
+                .{bundle_path},
+            ),
+            else => return err,
+        };
 
         var changes: std.ArrayList(Change) = .empty;
         var uses_rpath = false;
